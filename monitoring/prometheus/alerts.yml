@@ -1,0 +1,51 @@
+groups:
+  - name: selfheal-alerts
+    rules:
+      - alert: DemoServiceDown
+        expr: up{job="demo-services"} == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Demo service {{ $labels.service }} is down"
+          description: "Prometheus failed to scrape {{ $labels.service }} ({{ $labels.instance }}) for 10s."
+
+      - alert: DemoVolumeNearlyFull
+        expr: demo_volume_usage_ratio > 0.8
+        for: 10s
+        labels:
+          severity: warning
+          service: log-writer
+        annotations:
+          summary: "Demo log volume usage above 80%"
+          description: "Dedicated demo volume usage is {{ $value | humanizePercentage }} on {{ $labels.service }}."
+
+      - alert: HostHighCPU
+        expr: 100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[1m])) * 100) > 90
+        for: 2m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Host CPU usage above 90%"
+          description: "CPU usage has exceeded 90% for 2 minutes (observe-only)."
+
+      - alert: HostHighMemory
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 90
+        for: 2m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Host memory usage above 90%"
+          description: "Memory usage has exceeded 90% for 2 minutes (observe-only)."
+
+      - alert: HostDiskSpaceLow
+        expr: (1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Host root disk usage above 90%"
+          description: "Host root filesystem usage has exceeded 90% for 5 minutes (observe-only)."
