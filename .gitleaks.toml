@@ -1,0 +1,14 @@
+title = "Self-Healing Server Monitoring Platform gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake tokens in unit tests (e.g. secret redaction test fixtures)"
+paths = ['''^backend/tests/''']
+
+[[allowlists]]
+description = "Explicit local dev placeholder token in curl docs"
+paths = ['''^README\.md$''', '''^docs/RUNBOOK\.md$''']
+regexTarget = "secret"
+regexes = ['''^dev-admin-token-change-me$''']
