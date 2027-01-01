@@ -1,0 +1,253 @@
+name: selfheal
+
+services:
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: selfheal-docker-proxy
+    environment:
+      CONTAINERS: 1
+      POST: 1
+      INFO: 1
+      PING: 1
+      ALLOW_START: 1
+      ALLOW_STOP: 1
+      ALLOW_RESTARTS: 1
+      IMAGES: 0
+      VOLUMES: 0
+      NETWORKS: 0
+      EXEC: 0
+      SECRETS: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      SWARM: 0
+      SYSTEM: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-proxy-net
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    container_name: selfheal-backend
+    environment:
+      APP_MODE: local
+      REMEDIATION_PROVIDER: docker
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////tmp/selfheal.db}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-webhook-secret-change-me}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token-change-me}
+      DOCKER_HOST: tcp://docker-proxy:2375
+      PROMETHEUS_URL: http://prometheus:9090
+      DEMO_LOG_DIR: /demo-logs
+      CHAOS_DIR: /chaos
+      RECOVERY_COOLDOWN_SECONDS: ${RECOVERY_COOLDOWN_SECONDS:-30}
+      MAX_ACTIONS_PER_WINDOW: ${MAX_ACTIONS_PER_WINDOW:-5}
+      ACTION_WINDOW_SECONDS: ${ACTION_WINDOW_SECONDS:-900}
+      MAX_RECOVERY_ATTEMPTS: ${MAX_RECOVERY_ATTEMPTS:-2}
+      HEALTHCHECK_RETRIES: ${HEALTHCHECK_RETRIES:-5}
+      HEALTHCHECK_INTERVAL_SECONDS: ${HEALTHCHECK_INTERVAL_SECONDS:-3}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:1b}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      JIRA_BASE_URL: ${JIRA_BASE_URL:-}
+      JIRA_EMAIL: ${JIRA_EMAIL:-}
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-}
+      JIRA_ISSUE_TYPE: ${JIRA_ISSUE_TYPE:-Task}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    volumes:
+      - demo-logs:/demo-logs
+      - chaos:/chaos
+    depends_on:
+      - docker-proxy
+    networks:
+      - app-net
+      - docker-proxy-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: selfheal-frontend
+    ports:
+      - "3000:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  web-api:
+    build:
+      context: ./demo-services
+    container_name: selfheal-web-api
+    environment:
+      SERVICE_NAME: web-api
+      CHAOS_DIR: /chaos
+    volumes:
+      - chaos:/chaos:ro
+    networks:
+      - app-net
+    restart: "no"
+
+  payment-worker:
+    build:
+      context: ./demo-services
+    container_name: selfheal-payment-worker
+    environment:
+      SERVICE_NAME: payment-worker
+      CHAOS_DIR: /chaos
+    volumes:
+      - chaos:/chaos:ro
+    networks:
+      - app-net
+    restart: "no"
+
+  log-writer:
+    build:
+      context: ./demo-services
+    container_name: selfheal-log-writer
+    environment:
+      SERVICE_NAME: log-writer
+      CHAOS_DIR: /chaos
+      DEMO_LOG_DIR: /demo-logs
+      WRITE_LOGS: "1"
+    volumes:
+      - chaos:/chaos:ro
+      - demo-logs:/demo-logs
+    networks:
+      - app-net
+    restart: "no"
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: selfheal-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: selfheal-alertmanager
+    environment:
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-webhook-secret-change-me}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - printf %s "$$WEBHOOK_SECRET" > /tmp/webhook_secret && exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: selfheal-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin-change-me}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    container_name: selfheal-node-exporter
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.51.0
+    container_name: selfheal-cadvisor
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.6.2
+    container_name: selfheal-ollama
+    profiles: ["llm"]
+    volumes:
+      - ollama-data:/root/.ollama
+    ports:
+      - "11434:11434"
+    networks:
+      - app-net
+    restart: unless-stopped
+
+networks:
+  app-net:
+    driver: bridge
+  docker-proxy-net:
+    driver: bridge
+    internal: true
+
+volumes:
+  demo-logs:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,uid=10001,gid=10001"
+  chaos:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=10001,gid=10001"
+  prometheus-data:
+  grafana-data:
+  ollama-data:
