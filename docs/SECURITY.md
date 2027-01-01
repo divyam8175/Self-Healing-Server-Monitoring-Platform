@@ -68,4 +68,4 @@ To ensure disk chaos tests and log rotation can **never** delete or fill anythin
 - Frontend serves static assets via `nginxinc/nginx-unprivileged:1.27-alpine` on port `8080`.
 - Python, npm, and Docker image versions are pinned explicitly.
 - `.env` and SQLite databases are gitignored; `.env.example` contains dummy placeholder values only.
-- GitHub Actions runs `gitleaks/gitleaks-action@v2` on every push and pull request.
+- GitHub Actions runs `zricethezav/gitleaks:v8.30.1` with `.gitleaks.toml` on every push and pull request.
