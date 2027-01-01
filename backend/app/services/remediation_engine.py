@@ -139,7 +139,12 @@ class RemediationEngine:
                 f"Alert '{alert_name}' resolved for '{service}'.",
                 ts=now,
             )
-            if incident.status in (IncidentStatus.OPEN, IncidentStatus.OBSERVED):
+            if incident.status in (
+                IncidentStatus.OPEN,
+                IncidentStatus.OBSERVED,
+                IncidentStatus.ESCALATED,
+                IncidentStatus.REMEDIATING,
+            ):
                 incident.status = IncidentStatus.RESOLVED
                 incident.resolved_at = now
             db.commit()

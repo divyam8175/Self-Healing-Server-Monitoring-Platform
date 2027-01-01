@@ -17,6 +17,8 @@ def test_normalize_postgres_urls() -> None:
         == "postgresql+psycopg://user:pass@host/db?sslmode=require"
     )
     assert normalize_database_url("sqlite:///./local.db") == "sqlite:///./local.db"
+    assert normalize_database_url("") == "sqlite:///./selfheal.db"
+    assert normalize_database_url("   ") == "sqlite:///./selfheal.db"
 
 
 def test_cors_wildcard_rejected() -> None:

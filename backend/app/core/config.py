@@ -32,6 +32,8 @@ class ServiceTarget:
 def normalize_database_url(url: str) -> str:
     """Normalize postgres:// or postgresql:// URLs to use psycopg v3 driver."""
     cleaned = url.strip()
+    if not cleaned:
+        return "sqlite:///./selfheal.db"
     if cleaned.startswith("postgres://"):
         return "postgresql+psycopg://" + cleaned[len("postgres://") :]
     if cleaned.startswith("postgresql://"):
